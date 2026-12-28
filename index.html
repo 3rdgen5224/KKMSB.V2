@@ -869,7 +869,7 @@ $('mnu').onclick=()=>showMenu();
 function lgOpen(v){$('vLogin').classList.toggle('open',v);$('lgBar').setAttribute('aria-expanded',v)}
 $('lgBar').onclick=()=>{const v=!$('vLogin').classList.contains('open');lgOpen(v);if(v)$('inName').focus()};
 addEventListener('keydown',e=>{if(e.key==='Escape')lgOpen(false)});
-function enter(){const a=entries();if(a.includes('dobi')&&a.every(k=>k==='dobi'||k==='aset')&&cfg.role!=='other')openDobi();else if(a.length===1&&a[0]==='aset')openAset();else if(a.length===1&&(a[0]==='taska'||a[0]==='vending'))openMod(a[0]);else showMenu()}
+function enter(){setTimeout(mdPreload,300);const a=entries();if(a.includes('dobi')&&a.every(k=>k==='dobi'||k==='aset')&&cfg.role!=='other')openDobi();else if(a.length===1&&a[0]==='aset')openAset();else if(a.length===1&&(a[0]==='taska'||a[0]==='vending'))openMod(a[0]);else showMenu()}
 function openAset(){
   leaveDobi();cur='aset';dataV='';lastFull=0;head('Aset Koperasi',who());
   document.body.classList.add('kk-aset');document.body.classList.toggle('ro',!can('aset.urus'));
@@ -884,27 +884,46 @@ const mdEmpty=t=>`<div class="empty">${t}</div>`;
 const opt=(v,t,sel)=>`<option value="${esc(v)}"${v===sel?' selected':''}>${esc(t)}</option>`;
 const umurTxt=m=>(m>=12?Math.floor(m/12)+' thn ':'')+(m%12)+' bln';
 const mdStat=(l,v,c)=>`<div class="stat"><small>${l}</small><b${c?' class="'+c+'"':''}>${v}</b></div>`;
+/* data disimpan dalam memori sahaja: klik terus papar, kemudian dikemas kini di belakang tabir */
+const MC={},MP={};
+function mdClear(){for(const k in MC)delete MC[k];for(const k in MP)delete MP[k]}
+const mdUrl=(k,d,m)=>cfg.url+'?mod='+k+'&tarikh='+d+'&bulan='+m+'&'+AUTH();
+function mdFetch(k,d,m){                          /* satu permintaan sahaja bagi data yang sama */
+  const url=mdUrl(k,d,m),uid=cfg.uid;
+  if(MP[url])return MP[url];
+  const p=MP[url]=api(url).then(r=>{if(MP[url]===p&&r.ok&&cfg.in&&cfg.uid===uid&&d===today()&&m===d.slice(0,7))MC[k]={r,uid};return r}).finally(()=>{if(MP[url]===p)delete MP[url]});
+  return p;
+}
+function mdPreload(){
+  if(!cfg.in||!cfg.url)return;
+  ['taska','vending'].forEach(k=>{if(entries().includes(k)&&!MC[k]&&k!==cur)mdFetch(k,today(),today().slice(0,7)).catch(()=>{})});
+}
 function openMod(k){
   leaveDobi();cur=k;mdTab='';mdDate=today();mdMonth=today().slice(0,7);stM='';stC='';
   head(k==='taska'?'Taska':'Vending Machine',who());
-  $('mdBody').innerHTML='<div class="card">'+mdEmpty('Memuatkan...')+'</div>';show('vMod');side();loadMod();
+  const c=MC[k],ada=c&&c.uid===cfg.uid&&c.r.today===today();
+  if(ada){MD=c.r;mdV=MD.v;rMod()}else $('mdBody').innerHTML='<div class="card md-full">'+mdEmpty('Memuatkan...')+'</div>';
+  show('vMod');side();loadMod(ada);
 }
-async function loadMod(){
+async function loadMod(senyap){
   const k=cur,n=++mdBusy;
   try{
-    const r=await api(cfg.url+'?mod='+k+'&tarikh='+mdDate+'&bulan='+mdMonth+'&'+AUTH());
+    const r=await mdFetch(k,mdDate,mdMonth);
     if(cur!==k||n!==mdBusy||!cfg.in)return;
-    if(!r.ok){$('mdBody').innerHTML='<div class="card">'+mdEmpty(esc(r.error||'Gagal'))+'</div>';return}
-    MD=r;mdV=r.v;setPS(r.ps);$('st').className='chip ok';$('st').textContent='Online';rMod();
+    if(!r.ok){MD=null;delete MC[k];$('mdTabs').innerHTML='';$('mdBody').innerHTML='<div class="card md-full">'+mdEmpty(esc(r.error||'Gagal'))+'</div>';return}
+    const sama=MD&&JSON.stringify(MD)===JSON.stringify(r);
+    setPS(r.ps);$('st').className='chip ok';$('st').textContent='Online';
+    if(senyap&&(sama||mdDirty)){if(sama)mdV=r.v;return}   /* jangan ganggu apa yang sedang ditaip */
+    MD=r;mdV=r.v;rMod();
   }catch(e){
     if(cur!==k||n!==mdBusy)return;
     $('st').className='chip off';$('st').textContent='Offline';
-    if(!MD)$('mdBody').innerHTML='<div class="card">'+mdEmpty(esc(e.message))+'<button class="btn sec" data-a="reload">Cuba lagi</button></div>';
+    if(!MD)$('mdBody').innerHTML='<div class="card md-full">'+mdEmpty(esc(e.message))+'<button class="btn sec" data-a="reload">Cuba lagi</button></div>';
   }
 }
 async function mdAct(action,extra,msg){
   mdWait(true);const ok=await call(action,extra);mdWait(false);
-  if(ok){mdDirty=false;closeModal();if(msg)toast(msg);await loadMod()}
+  if(ok){mdDirty=false;mdClear();closeModal();if(msg)toast(msg);await loadMod()}
   return ok;
 }
 function mdTabs(){
@@ -1109,7 +1128,7 @@ function vStokSave(){
   const list=[...$('mdBody').querySelectorAll('.md-stk')].map(d=>({item:d.dataset.i,kira:d.querySelector('.sk').value,isi:d.querySelector('.si').value}));
   if(list.some(x=>x.kira===''&&x.isi!==''))return toast('Masukkan baki dikira untuk item yang diisi (0 jika kosong)');
   const l=list.filter(x=>x.kira!=='');if(!l.length)return toast('Isi baki sekurang-kurangnya satu item');
-  mdWait(true);call('vStok',{mesin:stM,cara:stC||mesin(stM).cara,list:l}).then(async ok=>{mdWait(false);if(!ok)return;mdDirty=false;const x=call.last.lebih||[];toast(x.length?'Disimpan. Semak: baki lebih tinggi daripada rekod lepas ('+x.join(', ')+')':'Stok disimpan');stC='';await loadMod()});
+  mdWait(true);call('vStok',{mesin:stM,cara:stC||mesin(stM).cara,list:l}).then(async ok=>{mdWait(false);if(!ok)return;mdClear();mdDirty=false;const x=call.last.lebih||[];toast(x.length?'Disimpan. Semak: baki lebih tinggi daripada rekod lepas ('+x.join(', ')+')':'Stok disimpan');stC='';await loadMod()});
 }
 function vKutipV(){
   const K=MD.kutip||[],tot=K.reduce((a,k)=>a+k.amaun,0),ang=K.reduce((a,k)=>a+k.anggar,0),beza=K.reduce((a,k)=>a+k.beza,0);
@@ -1149,10 +1168,10 @@ $('mdBody').addEventListener('change',e=>{
 $('mdBody').addEventListener('click',e=>{
   const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,id=b.dataset.id;
   if(a==='reload')loadMod();
-  else if(a==='hantar'||a==='ambil'){mdWait(true);call('tHadir',{kanak:id,jenis:a}).then(async ok=>{mdWait(false);if(!ok)return;const r=call.last;toast(kid(id).nama+' · '+(a==='hantar'?'Hantar ':'Ambil ')+r.masa+(r.caj?' · Caj lewat '+rm(r.caj):''));await loadMod()})}
+  else if(a==='hantar'||a==='ambil'){mdWait(true);call('tHadir',{kanak:id,jenis:a}).then(async ok=>{mdWait(false);if(!ok)return;mdClear();const r=call.last;toast(kid(id).nama+' · '+(a==='hantar'?'Hantar ':'Ambil ')+r.masa+(r.caj?' · Caj lewat '+rm(r.caj):''));await loadMod()})}
   else if(a==='fix')tFixM(id);
   else if(a==='kadd')tKanakM();else if(a==='kedit')tKanakM(id);
-  else if(a==='jana'){mdWait(true);call('tBilJana',{bulan:mdMonth}).then(async ok=>{mdWait(false);if(!ok)return;const r=call.last;await loadMod();
+  else if(a==='jana'){mdWait(true);call('tBilJana',{bulan:mdMonth}).then(async ok=>{mdWait(false);if(!ok)return;mdClear();const r=call.last;await loadMod();
     let t=r.jana+' bil dijana.';if(r.tiada&&r.tiada.length)t+=' Tiada kumpulan umur: '+r.tiada.join(', ')+'.';if(r.sifar&&r.sifar.length)t+=' Amaran: yuran RM 0 untuk '+r.sifar.join(', ')+'.';toast(t)})}
   else if(a==='bil')tBilM(id);
   else if(a==='sah')mdAct('tResitSah',{id,status:'Disahkan'},'Disahkan');
@@ -1306,7 +1325,7 @@ function staffCards(){
   const b=$('lgCard');if(b)b.classList.toggle('hide',!can('dobi.lg_mohon'));
 }
 function logout(msg){
-  leaveDobi();cfg.in=false;cur='login';store.set(K.cfg,cfg);USERS=[];ROLES_=[];dirty=false;['uList','uLog','uRoles','mtx','rList'].forEach(x=>$(x).innerHTML='');show('vLogin');side();lgOpen(false);
+  mdClear();leaveDobi();cfg.in=false;cur='login';store.set(K.cfg,cfg);USERS=[];ROLES_=[];dirty=false;['uList','uLog','uRoles','mtx','rList'].forEach(x=>$(x).innerHTML='');show('vLogin');side();lgOpen(false);
   head('Koperasi Kolej MARA Seremban Berhad','');$('inName').value=cfg.uid||'';syncSet();if(msg)toast(msg);
 }
 $('out').onclick=()=>logout();
@@ -1321,7 +1340,7 @@ function applyMe(r){                              /* peranan/kebenaran ditukar A
   const sig=(p,n,m)=>p.slice().sort().join()+'|'+n+'|'+m;
   if(sig(r.perms,r.roleName,r.name)===sig(cfg.perms||[],cfg.roleName,cfg.name))return false;
   cfg.perms=r.perms;cfg.roleName=r.roleName;cfg.name=r.name;cfg.role=dobiMode(false,r.perms);role=cfg.role;store.set(K.cfg,cfg);
-  closeModal();toast('Kebenaran akaun dikemas kini');
+  mdClear();closeModal();toast('Kebenaran akaun dikemas kini');
   if(cur!=='home'&&entries().includes(cur))openUnit(cur);else showMenu();
   return true;
 }
