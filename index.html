@@ -666,6 +666,8 @@ const IS_DAFTAR=DAFTAR_MODE||/[?&]daftar=1/.test(location.search);
 const PRISTINE='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+/* kata laluan dipadam dari peranti semasa log keluar (termasuk log keluar automatik) */
+const simpanCfg=()=>{if(!cfg.in)cfg.pin='';store.set('kk2_cfg',cfg)};
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 /* ---------- Bahasa / Language (BM | EN) ---------- */
 const LANG=(()=>{try{return localStorage.getItem('kk2_lang')==='en'?'en':'ms'}catch(e){return 'ms'}})();
@@ -759,6 +761,7 @@ const fileId=u=>{const m=String(u||'').match(/[?&]id=([\w-]+)/)||String(u||'').m
 
 const K={tg:'kk2_tugas',cfg:'kk2_cfg',q:'kk2_queue',mine:'kk2_mine',ac:'kk2_admin_cache',lg:'kk2_lg'};
 let cfg=store.get(K.cfg,{url:'',role:'sales',name:'',uid:'',pin:'',in:false});
+if(!cfg.in&&cfg.pin)simpanCfg();   /* buang kata laluan yang tertinggal selepas log keluar */
 let queue=store.get(K.q,[]), mine=store.get(K.mine,[]);
 if(BAKED_URL)cfg.url=BAKED_URL;
 const AUTHP=()=>cfg.role==='admin'?{pin:cfg.pin}:{vid:cfg.uid,vpw:cfg.pin};
@@ -775,6 +778,10 @@ const urlOk=u=>/^https:\/\/script\.google\.com\/.+\/exec$/.test(u);
 async function api(url,opt){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),45000);
   let txt;
+  if(!opt&&/[?&](pin|vpw)=/.test(url)){          /* kata laluan tidak dihantar dalam URL */
+    const i=url.indexOf('?'),q=Object.fromEntries(new URLSearchParams(url.slice(i+1)));url=url.slice(0,i);
+    opt={method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'baca',q})};
+  }
   try{const r=await fetch(url,Object.assign({signal:c.signal},opt));txt=await r.text()}
   catch(e){clearTimeout(t);const er=new Error(e.name==='AbortError'?'Masa tamat. Semak internet anda.':'Gagal sambung ke Google. Semak: (1) internet, (2) URL berakhir /exec, (3) Apps Script > Deploy > Manage deployments > Edit > Who has access = Anyone, kemudian New version > Deploy.');er.net=true;throw er}
   clearTimeout(t);
@@ -805,7 +812,7 @@ let setOpen=false;
 function syncSet(){const b=$('setBox');if(!b)return;b.classList.toggle('hide',!!cfg.url)}   /* kotak URL pada skrin log masuk hanya untuk pemasangan kali pertama */
 async function saveUrl(u){
   if(!urlOk(u))return toast('URL tidak sah. Mesti bermula https://script.google.com dan berakhir /exec');
-  cfg.url=u;store.set(K.cfg,cfg);toast('Menguji sambungan...');
+  cfg.url=u;simpanCfg();toast('Menguji sambungan...');
   try{const r=await api(u+'?pin=ujian');toast(r&&r.error?'✔ Sambungan berjaya. URL disimpan.':'URL disimpan.')}
   catch(e){toast('URL disimpan, tetapi ujian gagal: '+e.message)}
 }
@@ -838,7 +845,7 @@ $('btnLogin').onclick=async()=>{
     if(!(cfg.uid===uid&&cfg.pin===pin&&cfg.perms))return stop(e.message+' (kata laluan belum dapat disemak)');   /* luar talian: hanya akaun terakhir pada telefon ini */
   }
   $('btnLogin').textContent='Masuk';busy(false);
-  Object.assign(cfg,{role:dobiMode(admin,perms),admin,perms,roleName,name,uid,pin,in:true});const eff=cfg.role;store.set(K.cfg,cfg);$('inPin').value='';
+  Object.assign(cfg,{role:dobiMode(admin,perms),admin,perms,roleName,name,uid,pin,in:true});const eff=cfg.role;simpanCfg();$('inPin').value='';
   if(eff==='sales'&&rows0){
     mine=rows0;store.set(K.mine,mine);tugas=tg0;store.set(K.tg,tugas);lgS=lg0;store.set(K.lg,lgS);
   }
@@ -1097,7 +1104,8 @@ function tKanakM(id){
   <h3>Pendaftaran</h3><div class="md-f"><div><label>Tarikh pendaftaran</label><input type="date" id="kD" value="${k.daftar}"></div><div><label>Status</label><select id="kS">${opt('1','Aktif',k.aktif?'1':'0')}${opt('0','Berhenti',k.aktif?'1':'0')}</select></div></div>
   <label>Catatan (alahan, pesanan penjaga)</label><input id="kC" value="${esc(k.cat)}" maxlength="200">
   <label>Akaun ibu bapa (supaya boleh lihat anak)</label><div class="uchk" id="kW">${(MD.wali||[]).map(w=>`<label><input type="checkbox" value="${esc(w.id)}"${k.wali.includes(w.id)?' checked':''}> ${esc(w.name)} (${esc(w.id)})</label>`).join('')||'<div class="hint">Belum ada akaun ibu bapa.</div>'}</div>
-  <button class="btn" id="kSave">Simpan</button><button class="btn red" id="kDel">Padam</button><button class="btn sec" id="kX">Tutup</button>`);
+  <button class="btn" id="kSave">Simpan</button><button class="btn sec" id="kPw">🔑 Kata laluan baharu untuk ibu</button><button class="btn red" id="kDel">Padam</button><button class="btn sec" id="kX">Tutup</button>`);
+  $('kPw').onclick=async()=>{if(!confirm('Jana kata laluan baharu untuk ibu? Kata laluan lama tidak boleh digunakan lagi.'))return;mdWait(true);const ok=await call('tResetPw',{id});mdWait(false);if(ok)tAkaunM(k,call.last.akaun,true)};
   $('kSave').onclick=()=>mdAct('tKanakSave',{row:Object.assign(kanakBaca(),{id,daftar:$('kD').value,aktif:$('kS').value==='1',cat:$('kC').value,wali:[...$('kW').querySelectorAll('input:checked')].map(e=>e.value)})},'Disimpan');
   $('kDel').onclick=()=>{if(confirm('Padam rekod ini?'))mdAct('tKanakDel',{id},'Dipadam')};
   $('kX').onclick=closeModal;
@@ -1106,17 +1114,17 @@ function tSemakM(id){
   const k=(MD.mohon||[]).find(x=>x.id===id);if(!k)return;
   const b=(l,v)=>`<tr><th>${l}</th><td>${esc(v||'—')}</td></tr>`;
   modal(`<h2>Semak pendaftaran</h2><table class="md-tbl">${b('Nama penuh anak',k.nama)}${b('Tarikh lahir',fdate(k.lahir)+' ('+umurTxt(k.umur)+')')}${b('Jantina',k.jantina)}${b('Agama',k.agama)}${b('Bangsa',k.bangsa)}${b('No. sijil lahir',k.sijil)}${b('Nama penuh ibu',k.ibu)}${b('No. kad pengenalan ibu',k.kpIbu)}${b('No. telefon ibu',k.telIbu)}${b('Nama penuh bapa',k.bapa)}${b('No. kad pengenalan bapa',k.kpBapa)}${b('No. telefon bapa',k.telBapa)}${b('Tarikh pendaftaran',fdate(k.daftar))}${b('Catatan',k.cat)}${b('Dihantar oleh',k.hantarOleh)}</table>
-  <div class="hint">Apabila disahkan, akaun ibu bapa dibuat: ID = no. kad pengenalan ibu (tanpa sengkang), kata laluan awal 123456 dan wajib ditukar.</div>
+  <div class="hint">Apabila disahkan, akaun ibu bapa dibuat: ID = no. kad pengenalan ibu (tanpa sengkang). Kata laluan awal dijana rawak, dipaparkan sekali sahaja, dan wajib ditukar.</div>
   <button class="btn" id="kOk">Sahkan</button><button class="btn red" id="kNo">Tolak</button><button class="btn sec" id="kX">Tutup</button>`);
   $('kOk').onclick=async()=>{mdWait(true);const ok=await call('tKanakSah',{id});mdWait(false);if(!ok)return;const a=call.last.akaun;mdClear();await loadMod();tAkaunM(k,a)};
   $('kNo').onclick=()=>{if(confirm('Tolak pendaftaran ini?'))mdAct('tKanakSah',{id,ok:false},'Ditolak')};
   $('kX').onclick=closeModal;
 }
 const appUrl=()=>(HOSTED?cfg.url:location.origin+location.pathname);
-function tAkaunM(k,a){
-  const t=a.baharu?`Pendaftaran ${k.nama} telah disahkan.\nLog masuk: ${appUrl()}\nID: ${a.id}\nKata laluan awal: 123456 (wajib ditukar semasa log masuk kali pertama)`
+function tAkaunM(k,a,semula){
+  const t=a.baharu?`${semula?'Kata laluan baharu untuk akaun ibu bapa '+k.nama+'.':'Pendaftaran '+k.nama+' telah disahkan.'}\nLog masuk: ${appUrl()}\nID: ${a.id}\nKata laluan sementara: ${a.pw} (wajib ditukar semasa log masuk)`
     :`Pendaftaran ${k.nama} telah disahkan.\nAnak ini dipaut kepada akaun sedia ada (ID: ${a.id}).\nLog masuk: ${appUrl()}`;
-  modal(`<h2>✅ Disahkan</h2><div class="hint">${a.baharu?'Akaun ibu bapa telah dibuat.':'Ibu ini sudah ada akaun.'} Hantar maklumat ini kepada ibu bapa.</div><textarea id="akT" rows="6" readonly>${esc(t)}</textarea><button class="btn" id="akS">Kongsi / salin</button><button class="btn sec" id="kX">Tutup</button>`);
+  modal(`<h2>✅ ${semula?'Kata laluan baharu':'Disahkan'}</h2><div class="hint">${semula?'':a.baharu?'Akaun ibu bapa telah dibuat. ':'Ibu ini sudah ada akaun. '}Hantar maklumat ini kepada ibu bapa${a.baharu?' sekarang — kata laluan ini tidak akan dipaparkan lagi':''}.</div><textarea id="akT" rows="6" readonly>${esc(t)}</textarea><button class="btn" id="akS">Kongsi / salin</button><button class="btn sec" id="kX">Tutup</button>`);
   $('akS').onclick=()=>kongsiTeks(t);$('kX').onclick=closeModal;
 }
 async function kongsiTeks(t){
@@ -1528,7 +1536,7 @@ function staffCards(){
   const b=$('lgCard');if(b)b.classList.toggle('hide',!can('dobi.lg_mohon'));
 }
 function logout(msg){
-  mdClear();leaveDobi();cfg.in=false;cur='login';store.set(K.cfg,cfg);USERS=[];ROLES_=[];dirty=false;['uList','uLog','uRoles','mtx','rList'].forEach(x=>$(x).innerHTML='');show('vLogin');side();lgOpen(false);
+  mdClear();leaveDobi();cfg.in=false;cur='login';simpanCfg();USERS=[];ROLES_=[];dirty=false;['uList','uLog','uRoles','mtx','rList'].forEach(x=>$(x).innerHTML='');show('vLogin');side();lgOpen(false);
   head('Koperasi Kolej MARA Seremban Berhad','');$('inName').value=cfg.uid||'';syncSet();if(msg)toast(msg);
 }
 $('out').onclick=()=>logout();
@@ -1542,7 +1550,7 @@ function applyMe(r){                              /* peranan/kebenaran ditukar A
   if(cfg.admin||!r.perms)return false;
   const sig=(p,n,m)=>p.slice().sort().join()+'|'+n+'|'+m;
   if(sig(r.perms,r.roleName,r.name)===sig(cfg.perms||[],cfg.roleName,cfg.name))return false;
-  cfg.perms=r.perms;cfg.roleName=r.roleName;cfg.name=r.name;cfg.role=dobiMode(false,r.perms);role=cfg.role;store.set(K.cfg,cfg);
+  cfg.perms=r.perms;cfg.roleName=r.roleName;cfg.name=r.name;cfg.role=dobiMode(false,r.perms);role=cfg.role;simpanCfg();
   mdClear();closeModal();toast('Kebenaran akaun dikemas kini');
   if(cur!=='home'&&entries().includes(cur))openUnit(cur);else showMenu();
   return true;
@@ -1581,7 +1589,7 @@ function openDobi(){
 
 /* ---------- Auto log keluar (tiada aktiviti) ---------- */
 const IDLE_MS=5*60*1000;let lastAct=Date.now(),lastSave=0;
-try{const t=+localStorage.getItem('kk2_act');if(t&&cfg.in&&Date.now()-t>IDLE_MS){cfg.in=false;store.set(K.cfg,cfg)}}catch(e){}
+try{const t=+localStorage.getItem('kk2_act');if(t&&cfg.in&&Date.now()-t>IDLE_MS){cfg.in=false;simpanCfg()}}catch(e){}
 function touchAct(){lastAct=Date.now();if(lastAct-lastSave>15000){lastSave=lastAct;try{localStorage.setItem('kk2_act',String(lastAct))}catch(e){}}}
 ['pointerdown','keydown','touchstart','scroll','wheel','input'].forEach(ev=>addEventListener(ev,touchAct,{passive:true,capture:true}));
 addEventListener('mousemove',()=>{if(Date.now()-lastAct>5000)touchAct()},{passive:true});
@@ -2946,7 +2954,7 @@ $('btnPoll').onclick=async()=>{const sec=+$('aPoll').value;
 $('btnAdmPw').onclick=async()=>{
   const pw=$('aPw').value;if(pw.length<4)return toast('Kata laluan minimum 4 aksara');
   if(!confirm('Tukar kata laluan admin?'))return;
-  if(await call('setAdminPw',{pw})){cfg.pin=pw;store.set(K.cfg,cfg);$('aPw').value='';toast('Kata laluan admin ditukar')}
+  if(await call('setAdminPw',{pw})){cfg.pin=pw;simpanCfg();$('aPw').value='';toast('Kata laluan admin ditukar')}
 };
 
 /* ---------- Jana fail staf ---------- */
